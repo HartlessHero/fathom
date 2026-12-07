@@ -17,6 +17,7 @@ credential and has no business in a read-only tool.
 Nothing here prints to stdout; stdout carries the MCP protocol.
 """
 
+import base64
 import json
 import os
 import ssl
@@ -40,6 +41,15 @@ SESSION_HEADER = "X-Weirvern-Session"
 TOKEN_HEADER = "X-Weirvern-Token"
 TOKEN_ENV = "WEIRVERN_TOKEN"
 TOKEN_FILE_ENV = "WEIRVERN_TOKEN_FILE"
+
+# A SECOND GATE IN FRONT OF THE CONSOLE. Some deployments sit behind an HTTP
+# authentication edge, which answers 401 before a request ever reaches the
+# console, so a machine client has to present that credential as well. It is not
+# interchangeable with the console's own: the edge credential travels in
+# `Authorization`, the console credential in the X-Weirvern-* headers, and one
+# cannot stand in for the other.
+HTTP_USER_ENV = "WEIRVERN_HTTP_USER"
+HTTP_PASSWORD_ENV = "WEIRVERN_HTTP_PASSWORD"
 
 
 def _log(message):
@@ -216,6 +226,13 @@ def _send(method, path, body=None, params=None, token=""):
             name, value = SESSION_HEADER, token
         if value:
             headers[name] = value
+
+    # The edge's credential, when one is configured. Sent with every request,
+    # including the login POST, because the edge answers before the console does.
+    http_user = os.environ.get(HTTP_USER_ENV, "").strip()
+    if http_user:
+        pair = f"{http_user}:{os.environ.get(HTTP_PASSWORD_ENV, '')}".encode("utf-8")
+        headers["Authorization"] = "Basic " + base64.b64encode(pair).decode("ascii")
 
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:

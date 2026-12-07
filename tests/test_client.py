@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import urllib.parse
 
@@ -250,3 +251,26 @@ def test_a_missing_ca_bundle_is_reported_not_raised_as_a_traceback(api, monkeypa
     message = str(caught.value)
     assert "Could not load the CA bundle" in message
     assert "missing-ca.pem" in message
+
+
+def test_an_http_auth_edge_is_sent_when_configured(api, monkeypatch):
+    """The class server's edge answers 401 before the console sees any request, so the site
+    credential is a second gate. It travels in Authorization, and the console's own token stays
+    in its own header, so the two cannot be confused for one another."""
+    monkeypatch.setenv("WEIRVERN_HTTP_USER", "student09")
+    monkeypatch.setenv("WEIRVERN_HTTP_PASSWORD", "site-password")
+    api.route("/api/overview", payload={"hosts": 1})
+
+    assert client.overview() == {"hosts": 1}
+
+    record = api.requests_for("/api/overview")[0]
+    scheme, _, encoded = record["headers"]["authorization"].partition(" ")
+    assert scheme == "Basic"
+    assert base64.b64decode(encoded) == b"student09:site-password"
+    assert record["headers"]["x-weirvern-token"] == "test-token-value"
+
+
+def test_no_http_auth_header_is_sent_without_the_setting(api):
+    api.route("/api/overview", payload={"hosts": 1})
+    client.overview()
+    assert "authorization" not in api.requests_for("/api/overview")[0]["headers"]
