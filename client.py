@@ -51,6 +51,12 @@ TOKEN_FILE_ENV = "WEIRVERN_TOKEN_FILE"
 HTTP_USER_ENV = "WEIRVERN_HTTP_USER"
 HTTP_PASSWORD_ENV = "WEIRVERN_HTTP_PASSWORD"
 
+# THE EDGE'S BOT FILTER READS THE USER AGENT. urllib's default signature
+# (`Python-urllib/3.x`) is refused by the class server's CDN with a bare 403
+# ("error code: 1010") before the console is reached, which is indistinguishable
+# from a role refusal unless the cause is named. The client identifies itself.
+USER_AGENT = "fathom/0.1 (Weirvern agent client)"
+
 
 def _log(message):
     """Write a diagnostic line to stderr, never to stdout."""
@@ -212,7 +218,7 @@ def _send(method, path, body=None, params=None, token=""):
             url = f"{url}?{query}"
 
     data = None
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"

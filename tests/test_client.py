@@ -274,3 +274,15 @@ def test_no_http_auth_header_is_sent_without_the_setting(api):
     api.route("/api/overview", payload={"hosts": 1})
     client.overview()
     assert "authorization" not in api.requests_for("/api/overview")[0]["headers"]
+
+
+def test_the_client_names_itself_to_the_edge(api):
+    """The class server's CDN refuses urllib's default signature with error 1010, which arrives
+    as a bare 403 before the console is reached. The client must identify itself or every call
+    dies at the edge, and the failure is indistinguishable from a role refusal."""
+    api.route("/api/overview", payload={"hosts": 1})
+    client.overview()
+
+    record = api.requests_for("/api/overview")[0]
+    assert record["headers"]["user-agent"] == client.USER_AGENT
+    assert "python-urllib" not in record["headers"]["user-agent"].lower()
