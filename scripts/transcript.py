@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """Regenerate docs/transcript.md: one hunt, every tool, against the stub console.
 
 The transcript is evidence that the tools assemble requests and return readable

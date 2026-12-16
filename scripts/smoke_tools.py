@@ -1,14 +1,10 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """Drive every fathom tool through a real MCP client against the stub console.
 
 WHAT THIS PROVES, AND WHAT IT DOES NOT. It proves the whole path from an MCP
 client call to a formatted answer: argument handling, the HTTP request fathom
 builds, the parse, and the text returned to the model. It does NOT prove the real
 console answers the same way. That is the live check, and pretending otherwise is
-how a demo fails in front of an instructor.
+how a demo fails in front of an audience.
 
 It fails loudly per tool, so one broken tool does not hide behind the others.
 

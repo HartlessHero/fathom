@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """A stand-in Weirvern console, so fathom can be exercised without one.
 
 WHY THIS EXISTS. Once the console mints tokens, a tool that fails could be

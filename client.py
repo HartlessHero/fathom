@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project - fathom MCP server
-
 """HTTP client for the Weirvern read API.
 
 fathom talks to Weirvern over its existing HTTP interface, so it needs no code

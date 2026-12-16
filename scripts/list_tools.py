@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """Print the tools a real MCP client sees when it spawns fathom over stdio.
 
 `check_tools.py` answers "is every defined tool registered" by inspecting the

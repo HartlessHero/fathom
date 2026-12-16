@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project - fathom MCP server
-
 """fathom: an MCP server over Weirvern's read API.
 
 fathom gives an agent hands on a network monitoring system that already collects

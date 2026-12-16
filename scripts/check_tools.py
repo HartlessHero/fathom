@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """Fail when a tool defined in server.py never reaches the running server.
 
 WHY THIS EXISTS. `if __name__ == "__main__": mcp.run()` blocks forever serving

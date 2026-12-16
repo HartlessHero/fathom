@@ -1,7 +1,3 @@
-# INF601 - Advanced Programming in Python
-# Samuel Hart
-# Final Project
-
 """Check fathom against the real console, once a credential exists.
 
 DIFFERENT FROM THE OTHER TWO CHECKS, ON PURPOSE.
