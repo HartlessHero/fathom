@@ -15,19 +15,19 @@ ROOT = Path(__file__).resolve().parents[1]
 # Every tool, with arguments that the stub console answers. A tool missing from
 # this mapping is a tool no test has ever called.
 CALLS: dict[str, dict] = {
-    "list_anomalies": {"hours": 24, "limit": 5},
-    "hunt_flows": {"src": "192.0.2.10", "hours": 24, "limit": 5},
+    "list_episodes": {"hours": 24, "limit": 5},
+    "list_detections": {"hours": 24, "limit": 5},
+    "get_episode_evidence": {"episode_id": "ep_0000000000a1"},
+    "hunt_flows": {"host": "192.0.2.10", "hours": 24, "limit": 5},
     "get_host": {"addr": "192.0.2.10"},
-    "get_finding_evidence": {"addr": "192.0.2.10", "start": "2026-11-19T09:45:00"},
     "query_zeek": {"log": "dns", "hours": 24, "limit": 5},
     "top_talkers": {"hours": 24, "limit": 5},
     "dns_names": {"hours": 24, "limit": 5},
     "alert_audit": {"hours": 24, "limit": 5},
-    "list_ripples": {"hours": 24, "limit": 5},
     "propose_block": {
-        "host": "192.0.2.10",
+        "host": "203.0.113.9",
         "reason": "steady beacon at a fixed interval with near zero payload",
-        "evidence": "anomaly window 2026-11-19T09:45:00",
+        "evidence": "ep_0000000000a1",
         "ttl_minutes": 60,
     },
 }
@@ -38,7 +38,7 @@ def server_env(base_url: str) -> dict[str, str]:
     return {
         **os.environ,
         "WEIRVERN_API_URL": base_url,
-        "WEIRVERN_SESSION": "stub-session-token",
+        "WEIRVERN_TOKEN": "stub-token",
     }
 
 

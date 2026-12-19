@@ -23,6 +23,9 @@ ALLOWED = [
 
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 
+TOOLS = ("list_episodes", "list_detections", "get_episode_evidence", "hunt_flows", "get_host",
+         "query_zeek", "top_talkers", "dns_names", "alert_audit", "propose_block")
+
 
 def _text_files() -> list[Path]:
     files = []
@@ -68,10 +71,11 @@ def test_the_readme_states_what_it_is_and_how_to_operate_it():
     for heading in ("## Why it exists", "## Install", "## Configuration", "## Usage",
                     "## Failure modes and limitations", "## License"):
         assert heading in text, heading
-    assert "https://github.com/hodlhart/weirvern" in text
-    assert "Generate a token in Weirvern" in text
-    # The layout block used to list a file that is not in the repository.
+    assert "Weirvern OS" in text
+    assert "Create a token" in text
     assert "OPTIONAL, gitignored" in text
+    for tool in TOOLS:
+        assert f"`{tool}`" in text, tool
 
 
 def test_the_license_is_the_project_license():
@@ -84,9 +88,7 @@ def test_the_transcript_is_labelled_stub_and_covers_every_tool():
     text = (ROOT / "docs" / "transcript.md").read_text(encoding="utf-8")
     assert text.splitlines()[0].endswith("**STUB**")
     assert "STUB, not a live console" in text
-    for tool in ("list_ripples", "list_anomalies", "hunt_flows", "get_host",
-                 "get_finding_evidence", "query_zeek", "top_talkers", "dns_names",
-                 "alert_audit", "propose_block"):
+    for tool in TOOLS:
         assert f"`{tool}(" in text, tool
 
 
