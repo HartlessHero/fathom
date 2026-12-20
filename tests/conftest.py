@@ -5,9 +5,9 @@ No test contacts a real console. There are two doubles:
   `console`       an HTTP server that records the request and answers whatever
                   the test tells it to. It is how a request shape, an auth
                   header and each failure code are inspected.
-  `stub_console`  scripts/stub_console.py, a process serving the wire shapes a
-                  running console returned. It is how a tool is driven end to
-                  end without inventing a response inside the test.
+  `stub_console`  scripts/stub_console.py, a process serving the v2 wire shapes a
+                  running Weirvern OS hub returns. It is how a tool is driven end
+                  to end without inventing a response inside the test.
 
 The environment is cleared of every WEIRVERN_* variable for each test, so a
 developer's own credential cannot change a result.
@@ -147,7 +147,7 @@ def stub_console():
 
 @pytest.fixture
 def stub_env(stub_console, monkeypatch):
-    """Point the client at the stub, with a session credential it accepts."""
+    """Point the client at the stub, with an API token it accepts."""
     monkeypatch.setenv("WEIRVERN_API_URL", stub_console)
-    monkeypatch.setenv("WEIRVERN_SESSION", "stub-session-token")
+    monkeypatch.setenv("WEIRVERN_TOKEN", "stub-token")
     return stub_console

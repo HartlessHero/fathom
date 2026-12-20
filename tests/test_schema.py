@@ -7,11 +7,11 @@ import asyncio
 import server
 
 EXPECTED_TOOLS = {
-    "list_ripples",
-    "list_anomalies",
+    "list_episodes",
+    "list_detections",
+    "get_episode_evidence",
     "hunt_flows",
     "get_host",
-    "get_finding_evidence",
     "query_zeek",
     "top_talkers",
     "dns_names",
@@ -22,21 +22,21 @@ EXPECTED_TOOLS = {
 # tool -> {argument: default}. A default here is part of the contract: the model
 # is told what it gets when it omits the argument.
 DEFAULTS = {
-    "list_ripples": {"hours": 24, "limit": 10},
-    "list_anomalies": {"hours": 24, "limit": 20},
-    "hunt_flows": {"src": "", "port": 0, "proto": 0, "hours": 24, "limit": 25},
+    "list_episodes": {"hours": 24, "limit": 10},
+    "list_detections": {"hours": 24, "limit": 20, "detector": ""},
+    "get_episode_evidence": {},
+    "hunt_flows": {"host": "", "src": "", "dst": "", "port": 0, "hours": 24, "limit": 25},
     "get_host": {},
-    "get_finding_evidence": {},
-    "query_zeek": {"log": "dns", "hours": 24, "limit": 25},
+    "query_zeek": {"log": "dns", "host": "", "hours": 24, "limit": 25},
     "top_talkers": {"hours": 24, "limit": 10},
-    "dns_names": {"hours": 24, "limit": 25},
+    "dns_names": {"hours": 24, "limit": 25, "host": ""},
     "alert_audit": {"hours": 24, "limit": 25},
     "propose_block": {"evidence": "", "ttl_minutes": 0},
 }
 
 REQUIRED = {
+    "get_episode_evidence": {"episode_id"},
     "get_host": {"addr"},
-    "get_finding_evidence": {"addr", "start"},
     "propose_block": {"host", "reason"},
 }
 

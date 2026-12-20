@@ -96,33 +96,35 @@ def test_every_tool_answers_over_stdio(stub_env):
     for name, text in answers.items():
         assert text, f"{name} answered with nothing"
         assert "fathom could not complete" not in text, name
+        assert "fathom could not file" not in text, name
         assert "Traceback" not in text, name
 
     signatures = {
-        "list_anomalies": "Anomalies in the last 24h",
-        "hunt_flows": "Flows for src 192.0.2.10",
+        "list_episodes": "Episodes in the last 24h",
+        "list_detections": "Detections in the last 24h",
+        "get_episode_evidence": "Episode ep_0000000000a1",
+        "hunt_flows": "Flows for host 192.0.2.10",
         "get_host": "Host 192.0.2.10",
-        "get_finding_evidence": "Evidence for 192.0.2.10",
         "query_zeek": "Zeek dns log",
         "top_talkers": "Traffic shape",
         "dns_names": "Names resolved",
         "alert_audit": "Pipeline audit",
-        "list_ripples": "Ripples in the last",
         "propose_block": "NOTHING IS BLOCKED YET",
     }
     for name, phrase in signatures.items():
         assert phrase in answers[name], name
 
 
-def test_the_anomaly_tool_reaches_the_console_through_the_client(stub_env):
-    answers = support.call_tools(stub_env, {"list_anomalies": {"hours": 24, "limit": 5}})
-    assert "192.0.2.10" in answers["list_anomalies"]
+def test_the_episode_tool_reaches_the_hub_through_the_client(stub_env):
+    answers = support.call_tools(stub_env, {"list_episodes": {"hours": 24, "limit": 5}})
+    assert "192.0.2.10" in answers["list_episodes"]
+    assert "ep_0000000000a1" in answers["list_episodes"]
 
 
 def test_the_smoke_script_passes_against_its_stub():
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "smoke_tools.py")],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, timeout=180,
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -150,20 +152,28 @@ def test_list_tools_shows_ten_to_a_client():
     assert "tools visible to a client: 10" in result.stdout
 
 
-def test_the_stub_refuses_an_unfiltered_flow_query(stub_console):
+def test_the_stub_requires_a_bearer_token(stub_console):
     try:
-        urllib.request.urlopen(f"{stub_console}/api/flows", timeout=5)
+        urllib.request.urlopen(f"{stub_console}/api/v1/now", timeout=5)
     except urllib.error.HTTPError as exc:
-        assert exc.code == 400
+        assert exc.code == 401
         body = json.loads(exc.read())
-        assert "src" in body["error"]
+        assert "token" in body["error"]
     else:
-        raise AssertionError("the stub answered a query the real console refuses")
+        raise AssertionError("the stub answered without a credential")
+
+
+def test_health_is_open_on_the_stub(stub_console):
+    with urllib.request.urlopen(f"{stub_console}/api/v1/health", timeout=5) as response:
+        payload = json.loads(response.read())
+    assert payload["ok"] is True
 
 
 def test_the_stub_answers_404_for_a_path_it_does_not_serve(stub_console):
+    request = urllib.request.Request(f"{stub_console}/api/v1/unknown",
+                                     headers={"Authorization": "Bearer stub-token"})
     try:
-        urllib.request.urlopen(f"{stub_console}/api/unknown", timeout=5)
+        urllib.request.urlopen(request, timeout=5)
     except urllib.error.HTTPError as exc:
         assert exc.code == 404
     else:

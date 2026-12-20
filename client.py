@@ -1,57 +1,38 @@
-"""HTTP client for the Weirvern read API.
+"""HTTP client for the Weirvern OS read API.
 
-fathom talks to Weirvern over its existing HTTP interface, so it needs no code
-from that repository and cannot disturb it. This module holds every detail of
-talking to it: the base URL, the credential, the read helpers, and the mapping
-from an HTTP failure to a sentence a model can act on.
+fathom talks to Weirvern OS over its operator HTTP API (`/api/v1/...`), so it needs
+no code from the v2 repository and cannot disturb it. This module holds every
+detail of talking to it: the base URL, the credential, the read helpers, and the
+mapping from an HTTP failure to a sentence a model can act on.
 
-Authentication uses the account session header, not the deployment-wide operator
-token. A session belongs to one signed-in account, is attributable in the audit
-log, and can be revoked by signing out. The operator token is a break-glass admin
-credential and has no business in a read-only tool.
+Authentication is a Weirvern OS API token sent as `Authorization: Bearer wvt_…`.
+Mint a viewer token for the read tools; `propose_block` needs an admin token
+because it files a block proposal (still no enforcement: an operator approves in
+the console). Tokens are revocable from the console's Settings view or
+`POST /api/v1/tokens`.
 
 Nothing here prints to stdout; stdout carries the MCP protocol.
 """
 
-import base64
 import json
 import os
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # No default on purpose. The deployment address is environment specific and does
 # not belong in a repository, so fathom refuses to guess and says so instead.
 API_URL_ENV = "WEIRVERN_API_URL"
 
-# The header a Weirvern session travels in. Deliberately not a cookie: a custom
-# header cannot be set by a cross-site form, so the session cannot ride along on
-# a forged request.
-SESSION_HEADER = "X-Weirvern-Session"
-
-# THE TWO HEADERS ARE NOT INTERCHANGEABLE. A token minted in console Settings is
-# read from X-Weirvern-Token; a session issued by /api/login is read from
-# X-Weirvern-Session. Sending a token as a session authenticates nothing, and the
-# failure is a plain 401 that says nothing about which header was wrong.
-TOKEN_HEADER = "X-Weirvern-Token"
+# Weirvern OS reads API tokens from `Authorization: Bearer <token>`. A view token
+# (role viewer) is enough for every read tool; propose_block needs role admin.
 TOKEN_ENV = "WEIRVERN_TOKEN"
 TOKEN_FILE_ENV = "WEIRVERN_TOKEN_FILE"
 
-# A SECOND GATE IN FRONT OF THE CONSOLE. Some deployments sit behind an HTTP
-# authentication edge, which answers 401 before a request ever reaches the
-# console, so a machine client has to present that credential as well. It is not
-# interchangeable with the console's own: the edge credential travels in
-# `Authorization`, the console credential in the X-Weirvern-* headers, and one
-# cannot stand in for the other.
-HTTP_USER_ENV = "WEIRVERN_HTTP_USER"
-HTTP_PASSWORD_ENV = "WEIRVERN_HTTP_PASSWORD"
-
-# THE EDGE'S BOT FILTER READS THE USER AGENT. urllib's default signature
-# (`Python-urllib/3.x`) is refused by the class server's CDN with a bare 403
-# ("error code: 1010") before the console is reached, which is indistinguishable
-# from a role refusal unless the cause is named. The client identifies itself.
-USER_AGENT = "fathom/0.1 (Weirvern agent client)"
+# The client identifies itself so a proxy log shows who asked.
+USER_AGENT = "fathom/0.2 (Weirvern OS agent client)"
 
 
 def _log(message):
@@ -66,19 +47,16 @@ class WeirvernError(Exception):
 def _ssl_context():
     """Trust the deployment's own CA when one is supplied, else verify normally.
 
-    Weirvern serves TLS with a certificate from its internal console CA. Pointing
-    WEIRVERN_CA_BUNDLE at that certificate keeps verification on; the alternative,
-    disabling verification, would make fathom blind to exactly the interception
-    it exists to report on.
+    Weirvern OS serves its operator API over TLS with its own certificate on the
+    appliance build. Pointing WEIRVERN_CA_BUNDLE at that certificate keeps
+    verification on; disabling verification would make fathom blind to exactly
+    the interception it exists to report on.
     """
     bundle = os.environ.get("WEIRVERN_CA_BUNDLE", "").strip()
     if bundle:
         try:
             return ssl.create_default_context(cafile=bundle)
         except OSError as exc:
-            # A missing or unreadable bundle used to surface as a bare
-            # FileNotFoundError from inside urlopen, with no mention of the
-            # variable that pointed at it.
             raise WeirvernError(
                 f"Could not load the CA bundle at {bundle}: {exc.strerror or exc}. "
                 "Point WEIRVERN_CA_BUNDLE at the console's CA certificate, or unset it "
@@ -88,7 +66,7 @@ def _ssl_context():
 
 
 def base_url():
-    """The Weirvern base URL, without a trailing slash.
+    """The Weirvern OS base URL, without a trailing slash.
 
     Raises:
         WeirvernError: if WEIRVERN_API_URL is unset, rather than guessing one.
@@ -96,8 +74,8 @@ def base_url():
     url = os.environ.get(API_URL_ENV, "").strip()
     if not url:
         raise WeirvernError(
-            f"{API_URL_ENV} is not set. Point it at the Weirvern console, for "
-            "example the address you use in a browser."
+            f"{API_URL_ENV} is not set. Point it at the Weirvern OS console, for "
+            "example http://wvdev.home:8080 or the address you use in a browser."
         )
     return url.rstrip("/")
 
@@ -121,26 +99,13 @@ def _read_secret_file(path: str, what: str) -> str:
     return value
 
 
-def _credential() -> tuple[str, str]:
-    """Return (header name, value) for the credential fathom should present.
+def _credential() -> str:
+    """The API token fathom should present.
 
-    TWO KINDS OF CREDENTIAL, TWO DIFFERENT HEADERS, and mixing them up fails
-    silently as a 401. The console reads a token minted in Settings from
-    `X-Weirvern-Token` (weirvern/admin/gui_auth.py, AUTH_HEADER) and a login
-    session from `X-Weirvern-Session` (SESSION_HEADER). This module used to send
-    everything as a session, which is why a minted token would never have
-    authenticated.
-
-    Order of preference:
-      1. WEIRVERN_TOKEN or WEIRVERN_TOKEN_FILE: a token minted in the console
-         Settings tab. It carries a role, it is revocable, and it is the right
-         credential for an agent.
-      2. WEIRVERN_SESSION or WEIRVERN_SESSION_FILE: a session token from
-         /api/login, handed in.
-      3. WEIRVERN_USERNAME with WEIRVERN_PASSWORD, exchanged at /api/login now.
+    Order: WEIRVERN_TOKEN, then the file named by WEIRVERN_TOKEN_FILE.
 
     Raises:
-        WeirvernError: if no credential is configured, or the login is refused.
+        WeirvernError: if no token is configured.
     """
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:
@@ -148,58 +113,24 @@ def _credential() -> tuple[str, str]:
         if path:
             token = _read_secret_file(path, "token")
     if token:
-        return TOKEN_HEADER, token
-
-    session = os.environ.get("WEIRVERN_SESSION", "").strip()
-    if session:
-        return SESSION_HEADER, session
-    path = os.environ.get("WEIRVERN_SESSION_FILE", "").strip()
-    if path:
-        return SESSION_HEADER, _read_secret_file(path, "session")
-
-    username = os.environ.get("WEIRVERN_USERNAME", "").strip()
-    password = os.environ.get("WEIRVERN_PASSWORD", "")
-    if not username or not password:
-        raise WeirvernError(
-            "No Weirvern credential is configured. Set WEIRVERN_TOKEN_FILE to a "
-            "file holding a token minted in console Settings, or WEIRVERN_TOKEN to "
-            "the token itself. A session from /api/login works through "
-            "WEIRVERN_SESSION_FILE or WEIRVERN_SESSION, and WEIRVERN_USERNAME with "
-            "WEIRVERN_PASSWORD signs in for you."
-        )
-
-    payload = _send(
-        "POST",
-        "/api/login",
-        body={"username": username, "password": password},
-        token=None,
+        return token
+    raise WeirvernError(
+        "No Weirvern OS API token is configured. Set WEIRVERN_TOKEN_FILE to a file "
+        "holding a token minted on the console (POST /api/v1/tokens, role viewer for "
+        "reads, role admin for propose_block), or WEIRVERN_TOKEN to the token itself."
     )
-    session = str(payload.get("session") or "")
-    if not session:
-        raise WeirvernError("The login succeeded but returned no session token.")
-    if payload.get("must_change"):
-        raise WeirvernError(
-            "This account must change its password before it can read anything. "
-            "Sign in through the console once to finish that."
-        )
-    _log(f"signed in to Weirvern as {payload.get('username', username)}")
-    return SESSION_HEADER, session
 
 
-def _session_token():
-    """The credential value alone, for callers that only need the secret."""
-    return _credential()[1]
-
-
-def _send(method, path, body=None, params=None, token=""):
+def _send(method, path, body=None, params=None, token=None):
     """Perform one request and return parsed JSON.
 
     Args:
         method: HTTP method.
-        path: absolute API path, for example '/api/flows'.
+        path: absolute API path, for example '/api/v1/flows'.
         body: dict sent as JSON, or None.
         params: dict of query parameters, or None.
-        token: session token, or None to send none.
+        token: API token to send; None means use the configured credential,
+            "" means send no credential (the open health endpoint).
 
     Returns:
         The decoded JSON body, or {} for an empty response.
@@ -207,6 +138,8 @@ def _send(method, path, body=None, params=None, token=""):
     Raises:
         WeirvernError: with a sentence describing what went wrong.
     """
+    if token is None:
+        token = _credential()
     url = base_url() + path
     if params:
         query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -219,22 +152,7 @@ def _send(method, path, body=None, params=None, token=""):
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     if token:
-        # A tuple carries its own header, so a minted token and a login session
-        # cannot be sent the same way by accident. A bare string is treated as a
-        # session, which is what every caller outside _credential() means.
-        if isinstance(token, tuple):
-            name, value = token
-        else:
-            name, value = SESSION_HEADER, token
-        if value:
-            headers[name] = value
-
-    # The edge's credential, when one is configured. Sent with every request,
-    # including the login POST, because the edge answers before the console does.
-    http_user = os.environ.get(HTTP_USER_ENV, "").strip()
-    if http_user:
-        pair = f"{http_user}:{os.environ.get(HTTP_PASSWORD_ENV, '')}".encode("utf-8")
-        headers["Authorization"] = "Basic " + base64.b64encode(pair).decode("ascii")
+        headers["Authorization"] = f"Bearer {token}"
 
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
@@ -249,17 +167,18 @@ def _send(method, path, body=None, params=None, token=""):
             detail = raw.decode("utf-8", "replace")[:200]
         if exc.code == 401:
             raise WeirvernError(
-                "Weirvern refused the credential (401). The session token is wrong or "
-                f"expired, or the account is not signed in. {detail}".strip()
+                "Weirvern OS refused the credential (401). The API token is wrong or "
+                f"revoked, or it is not a v2 token (wvt_…). {detail}".strip()
             ) from exc
         if exc.code == 403:
             raise WeirvernError(
-                f"Weirvern refused this read for that account (403). {detail}".strip()
+                "Weirvern OS refused this request for that token's role (403). "
+                f"propose_block needs an admin token. {detail}".strip()
             ) from exc
         if exc.code == 404:
-            raise WeirvernError(f"No such Weirvern resource (404). {detail}".strip()) from exc
+            raise WeirvernError(f"No such Weirvern OS resource (404). {detail}".strip()) from exc
         raise WeirvernError(
-            f"Weirvern returned {exc.code}. {detail}".strip()
+            f"Weirvern OS returned {exc.code}. {detail}".strip()
         ) from exc
     except urllib.error.URLError as exc:
         reason = exc.reason
@@ -267,13 +186,12 @@ def _send(method, path, body=None, params=None, token=""):
         cert_problem = cert_problem or "CERTIFICATE_VERIFY_FAILED" in str(reason)
         if cert_problem:
             raise WeirvernError(
-                f"Weirvern's certificate is not trusted by this machine ({reason}). "
-                "Point WEIRVERN_CA_BUNDLE at the console's CA certificate, for example "
-                "the ca-bundle.pem next to this file."
+                f"Weirvern OS's certificate is not trusted by this machine ({reason}). "
+                "Point WEIRVERN_CA_BUNDLE at the console's CA certificate."
             ) from exc
         raise WeirvernError(
-            f"Could not reach Weirvern at {base_url()}: {reason}. Check that the "
-            "console is running and that WEIRVERN_API_URL is right."
+            f"Could not reach Weirvern OS at {base_url()}: {reason}. Check that the "
+            "hub is running and that WEIRVERN_API_URL is right."
         ) from exc
 
     if not raw:
@@ -281,12 +199,17 @@ def _send(method, path, body=None, params=None, token=""):
     try:
         return json.loads(raw)
     except ValueError as exc:
-        raise WeirvernError("Weirvern returned something that is not JSON.") from exc
+        raise WeirvernError("Weirvern OS returned something that is not JSON.") from exc
 
 
 def get(path, params=None, token=None):
-    """GET an API path as the configured account."""
-    return _send("GET", path, params=params, token=token or _credential())
+    """GET an API path as the configured token."""
+    return _send("GET", path, params=params, token=token)
+
+
+def post(path, body, token=None):
+    """POST an API path as the configured token. The only write fathom performs."""
+    return _send("POST", path, body=body, token=token or _credential())
 
 
 # ---------------------------------------------------------------- read helpers
@@ -296,131 +219,97 @@ def get(path, params=None, token=None):
 
 def health():
     """Liveness. Open, needs no credential."""
-    return _send("GET", "/api/healthz")
+    return _send("GET", "/api/v1/health", token="")
 
 
-def session_state():
-    """Whether accounts exist and whether the caller is signed in. Open."""
-    return _send("GET", "/api/session")
+def me(token=None):
+    """The principal the configured token belongs to."""
+    return get("/api/v1/auth/me", token=token)
 
 
-def overview(token=None):
-    """The dashboard summary: fleet state, recent counts, health roll-up."""
-    return get("/api/overview", token=token)
+def now(token=None):
+    """The console's dashboard summary: sensors, episodes, policies, traffic, analyzer."""
+    return get("/api/v1/now", token=token)
 
 
-def flows(src=None, port=None, proto=None, hours=24, token=None):
-    """Flow records for one host or one port. At least one filter is required.
-
-    The API refuses a bare call: it answers 400 asking for port, proto or src.
-    """
-    params = {"hours": hours}
-    if src:
-        params["src"] = src
-    if port:
-        params["port"] = port
-    if proto:
-        params["proto"] = proto
-    return get("/api/flows", params=params, token=token)
+def sensors(token=None):
+    """Enrolled sensors with state, drift, extensions and heartbeat status."""
+    return get("/api/v1/sensors", token=token)
 
 
-def anomalies(token=None, **filters):
-    """Detector findings, newest first."""
-    return get("/api/anomalies", params=filters, token=token)
+def episodes(hours=None, token=None, **filters):
+    """Corroborated episodes, newest first (optionally limited to the last `hours`)."""
+    params = dict(filters)
+    if hours is not None:
+        params["hours"] = hours
+    return get("/api/v1/episodes", params=params, token=token)
+
+
+def episode(episode_id, token=None):
+    """One episode with its full evidence chain and reviews."""
+    return get(f"/api/v1/episodes/{urllib.parse.quote(str(episode_id), safe='')}", token=token)
+
+
+def detections(token=None, **filters):
+    """Raw detector rows, newest first (host, detector, anomalous, hours, limit)."""
+    return get("/api/v1/detections", params=filters, token=token)
+
+
+def flows(token=None, **filters):
+    """Canonical flow events (src, dst, host, port, proto, hours, limit)."""
+    return get("/api/v1/flows", params=filters, token=token)
+
+
+def zeek_log(log, token=None, **filters):
+    """Canonical events for one Zeek log name: conn, dns, ssl, http, notice, signature."""
+    return get(f"/api/v1/zeek/{urllib.parse.quote(str(log), safe='')}", params=dict(filters), token=token)
+
+
+def dns(token=None, **filters):
+    """DNS query events (host, query substring, hours, limit)."""
+    return get("/api/v1/dns", params=filters, token=token)
 
 
 def host(addr, token=None):
-    """One host's detail: identity, totals, top destinations, ports and timeline."""
-    return get("/api/host", params={"addr": addr}, token=token)
+    """One host: role, assets + exposure, episodes, 24h traffic, peers, ports, DNS, signatures."""
+    return get(f"/api/v1/hosts/{urllib.parse.quote(str(addr), safe='')}", token=token)
 
 
-def evidence(addr, start, token=None, **filters):
-    """The evidence bundle behind one finding.
-
-    Needs the finding's window start as well as the address: evidence is
-    assembled around a moment, not around a host in general.
-    """
-    params = dict(filters)
-    params["addr"] = addr
-    params["start"] = start
-    return get("/api/evidence", params=params, token=token)
+def top_talkers(token=None, **filters):
+    """Traffic shape: top sources/destinations, protocol mix, ports, event kinds."""
+    return get("/api/v1/top-talkers", params=filters, token=token)
 
 
-def zeek(token=None, **filters):
-    """Zeek protocol summaries."""
-    return get("/api/zeek", params=filters, token=token)
-
-
-def zeeklog(log, token=None, **filters):
-    """Records from one Zeek log, per host. The parameter is `log`, not `table`."""
-    params = dict(filters)
-    params["log"] = log
-    return get("/api/zeeklog", params=params, token=token)
-
-
-def netflow(token=None, **filters):
-    """NetFlow volume, protocol mix, top ports and destination spread."""
-    return get("/api/netflow", params=filters, token=token)
+def models(token=None):
+    """Detector health and calibration snapshots (faults, FAR + CI + n, signature feeds)."""
+    return get("/api/v1/models", token=token)
 
 
 def audit(token=None, **filters):
-    """The alert audit: what fired and what was done about it."""
-    return get("/api/audit", params=filters, token=token)
+    """The audit trail, newest first (limit)."""
+    return get("/api/v1/audit", params=filters, token=token)
 
 
-def write_trail(token=None, **filters):
-    """The record of writes made through the console."""
-    return get("/api/write-trail", params=filters, token=token)
+def audit_verify(token=None):
+    """Audit hash-chain verification."""
+    return get("/api/v1/audit/verify", token=token)
 
 
-def post(path, body, token=None):
-    """POST an API path as the configured account. The only write fathom performs."""
-    return _send("POST", path, body=body, token=token or _credential())
+def proposals(token=None, **filters):
+    """Block proposals, optionally filtered by status."""
+    return get("/api/v1/proposals", params=filters, token=token)
 
 
 def propose_block(host, reason, evidence="", ttl_minutes=0, token=None):
-    """Ask Weirvern to consider blocking a host. This ENFORCES NOTHING on its own.
+    """File a block proposal. This ENFORCES NOTHING on its own.
 
-    The proposal is recorded with its reason and evidence, and a person decides in the console.
-    That split is why an agent is allowed to call this at all: a detector that can block directly
-    can take a network away on a bad day.
+    The proposal is recorded with its reason and evidence, and an operator decides in the console
+    (approval creates the block rule). That split is why an agent is allowed to call this at all:
+    a detector that can block directly can take a network away on a bad day.
     """
-    return post("/api/proposals", {
+    return post("/api/v1/proposals", {
         "host": host,
         "reason": reason,
         "evidence": evidence,
         "ttl_minutes": int(ttl_minutes or 0),
-        "proposed_by": "agent:fathom",
     }, token=token)
-
-
-def proposals(token=None, **filters):
-    """The proposals, optionally filtered by status."""
-    return get("/api/proposals", params=filters, token=token)
-
-
-def dns(token=None, **filters):
-    """DNS names seen, for triage of beaconing and command and control."""
-    return get("/api/dns", params=filters, token=token)
-
-
-def ripples(hours=24, token=None):
-    """Ripple evidence: correlated findings, with the evidence they were grouped from.
-
-    Answers 200 with `available: false` and a reason when the evidence cannot be read,
-    rather than raising, so the caller has to tell "could not read" apart from "none formed".
-    """
-    return get("/api/ripples", params={"hours": hours}, token=token)
-
-
-def episodes(token=None, **filters):
-    """Correlated activity episodes."""
-    return get("/api/episodes", params=filters, token=token)
-
-
-def incident(addr, start, token=None, **filters):
-    """Incident detail for one address around one moment."""
-    params = dict(filters)
-    params["addr"] = addr
-    params["start"] = start
-    return get("/api/incident", params=params, token=token)

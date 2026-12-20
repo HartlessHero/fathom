@@ -17,77 +17,52 @@ is the walkthrough.
 
 | | |
 |---|---|
-| Python | 3.11 or newer for the pinned install. 3.10 works with `mcp==1.30.0` and resolver-chosen dependencies |
-| A console | A running [Weirvern](https://github.com/hodlhart/weirvern) console, reachable from this machine |
-| A credential | A **viewer** token for the nine read tools. An **admin** token only if `propose_block` must file proposals |
+| Python | 3.10 or newer |
+| A console | A running Weirvern OS hub, reachable from this machine |
+| A credential | A **viewer** API token for the nine read tools. An **admin** token only if `propose_block` must file proposals |
 | The console CA | Only if the console uses a private CA. Point `WEIRVERN_CA_BUNDLE` at it; do not disable verification |
 
 ## 1. Install
 
 ```bash
-git clone https://github.com/hodlhart/fathom.git
+git clone https://github.com/HartlessHero/fathom.git
 cd fathom
 python -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-Confirm the server is intact before adding credentials:
-
-```bash
-.venv/bin/python scripts/check_tools.py   # defined 10, registered 10
-.venv/bin/python -m pytest -q             # the suite, against a stub
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
 ```
 
 ## 2. Configure a credential
 
-The preferred credential is a token minted in the console, stored in a file only
-you can read. The exact UI path, the role names and the deployment prerequisite
-are in the README section
-[Generate a token in Weirvern](../README.md#generate-a-token-in-weirvern).
+Create a token on the Weirvern OS console: sign in as an admin, open **Settings → API tokens**, choose
+a role (`viewer` for reads; `admin` only if `propose_block` is needed) and copy the `wvt_…` value once.
+(API: `POST /api/v1/tokens` with `{"name": "fathom", "role": "viewer"}`.)
+
+Store it in a file only your user can read:
 
 ```bash
-umask 077 && cat > ~/.weirvern-agent-token
-# paste the token, press Enter, then Ctrl-D
-chmod 600 ~/.weirvern-agent-token
+umask 077
+printf '%s' 'wvt_…' > ~/.config/fathom/agent-token
 ```
 
-If the console cannot mint tokens (its GUI pod is missing the
-`weirvern-operator` service account), use a signed-in session instead:
+Point fathom at the hub and the token file:
 
 ```bash
-# Option A: a session token obtained elsewhere
-export WEIRVERN_SESSION='...'
-
-# Option B: let fathom sign in; the session is exchanged at startup and kept in memory
-export WEIRVERN_USERNAME='operator'
-export WEIRVERN_PASSWORD='...'
+export WEIRVERN_API_URL=http://your-console.example.com:8080
+export WEIRVERN_TOKEN_FILE=$HOME/.config/fathom/agent-token
 ```
 
-Never commit a credential. Point at a file with `WEIRVERN_TOKEN_FILE` or
-`WEIRVERN_SESSION_FILE` where the client supports it. If the value has to live in
-the server's `env` block, use `WEIRVERN_TOKEN` for a minted token (it is read from
-`X-Weirvern-Token`) and `WEIRVERN_SESSION` only for a login session; keep the
-config at mode 600 and out of version control. A token in `WEIRVERN_SESSION` is
-sent in the wrong header and answers 401.
-
-### Verify the credential before wiring anything
+Check it with the live script (it exercises every tool once; the proposal it files targets the
+documentation address `192.0.2.10` and is safe to reject):
 
 ```bash
-WEIRVERN_API_URL=https://console.example.com \
-WEIRVERN_TOKEN_FILE=$HOME/.weirvern-agent-token \
 .venv/bin/python scripts/live_check.py
 ```
 
-The output names the failure instead of making you guess: 401 is a wrong or
-expired credential (or a token sent as a session), 403 is a role that is too low
-(expected only on `propose_block` with a viewer token), a certificate error is
-the CA bundle, and "Could not reach Weirvern" is the address or the console.
-
 ## 3. Register the server
 
-Every MCP client registration has the same three parts: a command, arguments, and
-an environment. The command must be the **virtualenv's** interpreter, because the
-client does not activate a shell.
+Copy `.mcp.json.example` to `.mcp.json` (gitignored) and set the absolute paths and environment for
+this machine:
 
 ```json
 {
@@ -97,136 +72,36 @@ client does not activate a shell.
       "args": ["/absolute/path/to/fathom/server.py"],
       "env": {
         "WEIRVERN_API_URL": "https://console.example.com",
-        "WEIRVERN_TOKEN_FILE": "/home/you/.weirvern-agent-token"
+        "WEIRVERN_TOKEN_FILE": "/absolute/path/to/agent-token"
       }
     }
   }
 }
 ```
 
-### Claude Code
-
-The repository ships [`.mcp.json.example`](../.mcp.json.example). Copy it to
-`.mcp.json` in the project where you want the tools, and replace every absolute
-path:
-
-```bash
-cp .mcp.json.example .mcp.json
-$EDITOR .mcp.json
-claude mcp list        # fathom should appear
-```
-
-A project-scoped server needs one approval on first use. To register it for every
-project instead, use Claude Code's user scope:
-
-```bash
-claude mcp add --scope user fathom \
-  --env WEIRVERN_API_URL=https://console.example.com \
-  --env WEIRVERN_TOKEN_FILE=$HOME/.weirvern-agent-token \
-  -- /absolute/path/to/fathom/.venv/bin/python /absolute/path/to/fathom/server.py
-```
-
-### Claude Desktop
-
-Add the same `mcpServers` block to the desktop configuration file, creating it if
-it does not exist:
-
-| OS | Path |
-|---|---|
-| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
-| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
-| Linux | `~/.config/Claude/claude_desktop_config.json` |
-
-Restart the client after editing. The tools appear with the other tools the
-client offers; desktop clients do not print a separate confirmation.
-
-### Any other stdio MCP client
-
-Spawn the virtualenv interpreter with `server.py` as the only argument and the
-environment above. Fathom speaks the standard stdio transport, prints nothing but
-JSON-RPC on stdout, and exits when stdin closes. There is no port, no HTTP
-endpoint and no authentication between the client and the server; the credential
-is only for the console.
-
-### Check what the client sees
-
-```bash
-.venv/bin/python scripts/list_tools.py
-```
-
-```
-  tools visible to a client: 10
-    alert_audit
-    dns_names
-    get_finding_evidence
-    get_host
-    hunt_flows
-    list_anomalies
-    list_ripples
-    propose_block
-    query_zeek
-    top_talkers
-```
-
-If the client lists fewer, the cause is almost always a tool defined below
-`mcp.run()`; `scripts/check_tools.py` detects exactly that.
+The server writes diagnostics to stderr only; stdout carries the MCP protocol.
 
 ## Install the threat-hunt skill
 
-The skill is the method; fathom is the hands. It lives at
-`.claude/skills/threat-hunt/SKILL.md`.
-
-**Project scope (already done in this repository).** Open the fathom checkout in
-Claude Code and the skill is discovered from `.claude/skills/`. To use it in a
-different project, copy the directory:
-
-```bash
-mkdir -p /path/to/project/.claude/skills
-cp -r /path/to/fathom/.claude/skills/threat-hunt /path/to/project/.claude/skills/
-```
-
-**User scope (every project).**
-
-```bash
-mkdir -p ~/.claude/skills
-cp -r .claude/skills/threat-hunt ~/.claude/skills/
-```
-
-Restart the client after copying: skills are discovered at startup, not on a
-filesystem watch. Verify by asking for it by name ("use the threat-hunt skill to
-look at the last 24 hours"); the client lists it among its available skills.
-
-For a non-Claude MCP client, the same file is a plain instruction document. Load
-it as the agent's system or developer prompt, or paste it into the session before
-the first question. Nothing in it is Claude-specific beyond the discovery path.
+Copy `.claude/skills/threat-hunt/SKILL.md` into your agent's skills directory (for Claude Code:
+`.claude/skills/threat-hunt/SKILL.md`). It encodes the investigation procedure in Weirvern OS
+vocabulary: episodes, corroborated families, exposure, held calibration, signature evidence, and the
+propose-never-block boundary.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| The server does not appear in the client | Wrong interpreter path, or a relative path where the client expects an absolute one | Use the output of `realpath .venv/bin/python` and `realpath server.py` |
-| `WEIRVERN_API_URL is not set` | The `env` block did not reach the process | The client passes only what you put in `env`; add it there, not to your shell profile |
-| `401` | Wrong, expired or misrouted credential | A token goes in `WEIRVERN_TOKEN_FILE`; a session goes in `WEIRVERN_SESSION`; they use different headers |
-| `403` on every tool | The credential cannot read the console | Use a viewer or admin token for this deployment |
-| `403` only on `propose_block` | Viewer role | Mint an admin token if proposals are wanted; otherwise this is correct |
-| `certificate is not trusted` | Private CA not trusted | Set `WEIRVERN_CA_BUNDLE`; never disable verification |
-| Tools list, but every call fails | The console is down or the address is a proxy prefix | `WEIRVERN_API_URL` is the console root, for example `https://console.example.com` |
-| The client hangs on startup | A stray `print()` reached stdout | Run `.venv/bin/python server.py` with stdin closed; it must print nothing to stdout |
-| `502` from Create token | The GUI pod lacks the operator service account | Use a session credential, or fix the deployment; see the README |
+| Symptom | Cause |
+|---|---|
+| `fathom could not complete that read. Weirvern OS refused the credential (401)` | Token wrong, revoked, or not a v2 token (`wvt_…`) |
+| `…refused this request for that token's role (403)` on `propose_block` | The token is `viewer`; `propose_block` needs `admin` |
+| `Could not reach Weirvern OS at …` | `WEIRVERN_API_URL` wrong or the hub is down |
+| `…certificate is not trusted by this machine` | Point `WEIRVERN_CA_BUNDLE` at the hub's CA |
+| `No Weirvern OS API token is configured` | Set `WEIRVERN_TOKEN_FILE` or `WEIRVERN_TOKEN` |
 
 ## Security notes
 
-- **Default to viewer.** The nine read tools are all an investigation needs.
-  `propose_block` files a proposal and enforces nothing; use an admin credential
-  only when that step is wanted.
-- **A credential is not an account.** A token carries one role, is revoked on its
-  own, and cannot mint or revoke another token. A session belongs to a person and
-  ends when they sign out.
-- **Only the proposal is writable.** No tool blocks, dismisses or changes a
-  detector. Every other call is a GET.
-- **TLS verification stays on.** `WEIRVERN_CA_BUNDLE` adds a CA; there is no
-  insecure switch, because a tool that reports interception must not be blind to
-  it.
-- **Secrets stay out of the repository.** `.env`, `*.token`, `secrets.toml`,
-  `ca-bundle.pem` and `.mcp.json` are gitignored. The tests clear every
-  `WEIRVERN_*` variable and never contact a live console.
+- Prefer `WEIRVERN_TOKEN_FILE` over exporting the token in a shell.
+- A viewer token cannot change anything; `propose_block` only files a proposal, and an operator must
+  approve it in the console before any block rule exists.
+- Fathom never disables TLS verification.
+- The audit trail records `proposal.create` under the token's name (`token:<name>`).

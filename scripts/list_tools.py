@@ -1,12 +1,10 @@
 """Print the tools a real MCP client sees when it spawns fathom over stdio.
 
 `check_tools.py` answers "is every defined tool registered" by inspecting the
-registry in-process. This answers a different question: what does an actual
-client get back. They agree today, and when they disagree the client is right.
+registry in-process. This answers what an actual client gets back.
 
 No console is contacted. The address is a documentation placeholder and the
-token is a string that never leaves the machine, because listing tools is
-handled by the server before any Weirvern call happens.
+token is a string that never leaves the machine.
 
     .venv/bin/python scripts/list_tools.py
 """
@@ -31,8 +29,8 @@ async def main() -> int:
         args=[str(SERVER)],
         env={
             **os.environ,
-            "WEIRVERN_API_URL": "https://192.0.2.10",
-            "WEIRVERN_SESSION": "not-a-real-token",
+            "WEIRVERN_API_URL": "http://192.0.2.10:8080",
+            "WEIRVERN_TOKEN": "not-a-real-token",
         },
     )
     async with stdio_client(params) as (read, write):
